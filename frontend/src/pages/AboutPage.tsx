@@ -96,8 +96,16 @@ export function AboutPage({ health }: AboutPageProps) {
               auto crop detection, and transparent matched-term highlighting.
             </li>
             <li>
-              <strong>External AI API:</strong> Optional and disabled unless{' '}
-              <code>PLANTCARE_LLM_API_KEY</code> is set. Clearly disclosed when active.
+              <strong>Google Gemini API:</strong> Runs securely via the backend environment
+              variable <code>GEMINI_API_KEY</code> (default model <code>gemini-3.5-flash-lite</code>) to
+              return structured symptom summaries, possible diseases, care guidance, and follow-up
+              questions. Clearly labeled when active and falls back safely to local TF-IDF on error.
+            </li>
+            <li>
+              <strong>Status:</strong>{' '}
+              {health?.nlp_engine.gemini_configured
+                ? `Gemini API configured (${health.nlp_engine.gemini_model})`
+                : 'Local TF-IDF only (GEMINI_API_KEY not set)'}
             </li>
             <li>
               <strong>No False Claims:</strong> Does not claim to be a custom-trained LLM.

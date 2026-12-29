@@ -84,12 +84,26 @@ PlantCare-AI/
 
 ---
 
-## NLP Symptom Analysis Details
+## NLP Symptom Analysis Details (TF-IDF + Google Gemini API)
 
-- Uses **local statistical NLP** (`scikit-learn` `TfidfVectorizer` with unigrams & bigrams + sublinear TF scaling + `cosine_similarity`) over all 38 disease entries in `data/diseases.json`.
-- Includes lightweight agricultural **synonym expansion** (e.g., `"yellowing"` → `"chlorosis"`, `"bullseye"` → `"concentric target rings"`), automatic crop detection, and matched-term explanations.
-- **No false training claims:** It does NOT claim to be a custom-trained neural NLP model.
-- **Optional External AI API:** Disabled by default. If you set `PLANTCARE_LLM_API_KEY` in `.env`, the backend adds a concise natural-language summary from an OpenAI-compatible API and explicitly sets `external_ai_used: true`.
+- **Step 1 — Local Statistical NLP:** Always runs locally with `scikit-learn` (`TfidfVectorizer` with unigrams & bigrams + sublinear TF scaling + `cosine_similarity`) over all 38 disease entries in `data/diseases.json`, including agricultural synonym expansion, auto crop detection, and matched-term explanations.
+- **Step 2 — Google Gemini API (Backend Env Var `GEMINI_API_KEY`):** When `GEMINI_API_KEY` is set on the backend, FastAPI calls the official Gemini REST endpoint (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`) using the **`x-goog-api-key` HTTP header** (never in the URL, never exposed to the frontend) and structured JSON output (`responseSchema`). Gemini returns:
+  - Plain-English `symptom_summary`
+  - Ranked `possible_diseases` with likelihood & reasoning
+  - Safe, beginner-friendly `plant_care_guidance`
+  - `questions_to_narrow_down` and `when_to_seek_expert`
+- **Graceful Fallback:** If `GEMINI_API_KEY` is missing, invalid, rate-limited (`429`), or times out, the backend cleanly returns local TF-IDF matches with a safe error notice (and never leaks the API key).
+- **No False Claims:** Does not claim to be a custom-trained neural NLP model, and explicitly sets `external_ai_used: true` when Gemini responds.
+
+### Where to Add `GEMINI_API_KEY`
+
+- **Local PC / Termux:** Copy `.env.example` to `.env` (already in `.gitignore`) and set:
+  ```env
+  GEMINI_API_KEY=your_key_here
+  GEMINI_MODEL=gemini-3.5-flash-lite
+  ```
+- **Google Colab:** Use Colab Secrets (`userdata.get('GEMINI_API_KEY')`) or `%env GEMINI_API_KEY=your_key_here`.
+- **Cloud Hosting (Render / Hugging Face Spaces / Railway):** Add `GEMINI_API_KEY` in the dashboard's **Environment Variables / Secrets** panel. Never place it in `frontend/` or commit it to GitHub.
 
 ---
 

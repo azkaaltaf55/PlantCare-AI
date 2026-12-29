@@ -8,9 +8,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { analyzeSymptoms } from '../api';
-import type { StoredResult } from '../types';
+import type { HealthResponse, StoredResult } from '../types';
 
 interface SymptomsPageProps {
+  health?: HealthResponse | null;
   onNewResult: (entry: StoredResult) => void;
 }
 
@@ -55,12 +56,16 @@ const EXAMPLE_QUERIES = [
   },
 ];
 
-export function SymptomsPage({ onNewResult }: SymptomsPageProps) {
+export function SymptomsPage({ health, onNewResult }: SymptomsPageProps) {
   const navigate = useNavigate();
   const [symptoms, setSymptoms] = useState('');
   const [crop, setCrop] = useState('All');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const geminiReady = Boolean(
+    health?.nlp_engine.gemini_configured ?? health?.nlp_engine.external_ai_configured
+  );
 
   const handleExample = (ex: (typeof EXAMPLE_QUERIES)[number]) => {
     setSymptoms(ex.text);
@@ -107,12 +112,17 @@ export function SymptomsPage({ onNewResult }: SymptomsPageProps) {
     <div className="stack">
       <div className="section-header">
         <span className="badge badge-nlp" style={{ marginBottom: 8 }}>
-          Local NLP • TF-IDF + Cosine Similarity
+          {geminiReady
+            ? `NLP • TF-IDF + Google Gemini (${health?.nlp_engine.gemini_model ?? 'API'})`
+            : 'Local NLP • TF-IDF + Cosine Similarity'}
         </span>
         <h1>Symptom Analysis</h1>
         <p className="subtitle">
-          Describe what you notice on the leaves, stems, or fruit. Our NLP engine matches your
-          words against the 38-class PlantVillage symptom corpus.
+          Describe what you notice on the leaves, stems, or fruit. PlantCare AI runs local TF-IDF
+          matching against the 38-class PlantVillage corpus
+          {geminiReady
+            ? ' and enhances the analysis with Google Gemini API.'
+            : ' (and uses Google Gemini API automatically when GEMINI_API_KEY is set on the backend).'}
         </p>
       </div>
 
@@ -120,8 +130,10 @@ export function SymptomsPage({ onNewResult }: SymptomsPageProps) {
         <Info size={18} />
         <div>
           <strong>Separate from ML Image Detection:</strong> Results from this page are{' '}
-          <strong>text-based possible matches</strong> ranked by statistical similarity — not an
-          image classification diagnosis. No external API key is needed.
+          <strong>text-based possible matches</strong> — not an ML image diagnosis.{' '}
+          {geminiReady
+            ? 'Gemini runs securely through the backend; your API key is never sent to the browser.'
+            : 'Running in local offline NLP mode right now (GEMINI_API_KEY not configured on backend).'}
         </div>
       </div>
 
@@ -190,12 +202,12 @@ export function SymptomsPage({ onNewResult }: SymptomsPageProps) {
           {loading ? (
             <>
               <span className="spinner" />
-              Analyzing symptom text...
+              {geminiReady ? 'Analyzing with TF-IDF + Gemini...' : 'Analyzing symptom text...'}
             </>
           ) : (
             <>
               <MessageSquareText size={18} />
-              Find Possible Matches (NLP)
+              {geminiReady ? 'Analyze Symptoms (NLP + Gemini)' : 'Find Possible Matches (NLP)'}
               <ArrowRight size={16} />
             </>
           )}
@@ -209,11 +221,18 @@ export function SymptomsPage({ onNewResult }: SymptomsPageProps) {
         </h3>
         <ul className="clean-list">
           <li>Normalizes text and expands everyday terms (e.g., &ldquo;yellowing&rdquo; → chlorosis).</li>
-          <li>Computes unigram &amp; bigram <strong>TF-IDF vectors</strong> with <code>scikit-learn</code>.</li>
-          <li>Ranks diseases using <strong>cosine similarity</strong> and highlights matched terms.</li>
           <li>
-            Optional external AI summaries are disabled by default and only run when{' '}
-            <code>PLANTCARE_LLM_API_KEY</code> is set in the backend environment.
+            Computes unigram &amp; bigram <strong>TF-IDF vectors</strong> with{' '}
+            <code>scikit-learn</code> and ranks database matches via <strong>cosine similarity</strong>.
+          </li>
+          <li>
+            Calls the <strong>Google Gemini API</strong> securely from FastAPI whenever{' '}
+            <code>GEMINI_API_KEY</code> is set in the backend environment, returning structured
+            possible diseases, safe care guidance, and follow-up questions.
+          </li>
+          <li>
+            If Gemini is unconfigured or temporarily unavailable, the app automatically falls back
+            to local TF-IDF matches.
           </li>
         </ul>
       </section>

@@ -39,7 +39,10 @@ export default function App() {
         <Routes>
           <Route path="/" element={<HomePage health={health} />} />
           <Route path="/detect" element={<DetectPage onNewResult={handleNewResult} />} />
-          <Route path="/symptoms" element={<SymptomsPage onNewResult={handleNewResult} />} />
+          <Route
+            path="/symptoms"
+            element={<SymptomsPage health={health} onNewResult={handleNewResult} />}
+          />
           <Route path="/library" element={<LibraryPage />} />
           <Route
             path="/results"

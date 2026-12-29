@@ -76,7 +76,7 @@ def test_nlp_symptom_analysis_tomato_early_blight() -> None:
     assert resp.status_code == 200
     data = resp.json()
     assert data["analysis_type"] == "nlp_symptom_match"
-    assert "NOT an ML image diagnosis" in data["notice"]
+    assert "not an ml image diagnosis" in data["notice"].lower()
     assert data["detected_crop"] == "Tomato"
     assert len(data["matches"]) == 5
     top_label = data["matches"][0]["disease"]["label"]
@@ -150,3 +150,82 @@ def test_real_ml_inference_and_label_alignment() -> None:
     assert sum(probs) <= 1.0001
     assert data["disease_details"] is not None
     assert data["inference_time_ms"] > 0
+
+
+def test_gemini_json_parser_and_error_sanitization() -> None:
+    from backend.nlp_service import _parse_gemini_json, _sanitize_error_message
+
+    sample = """```json
+    {
+      "symptom_summary": "Concentric brown rings on lower tomato leaves point toward fungal leaf blight.",
+      "possible_diseases": [
+        {
+          "name": "Tomato Early Blight",
+          "likelihood": "High",
+          "reasoning": "Classic target-ring lesions starting on older leaves.",
+          "in_plantvillage_library": true
+        }
+      ],
+      "plant_care_guidance": ["Remove infected lower leaves.", "Water at soil level."],
+      "questions_to_narrow_down": ["Are there rings inside the spots?"],
+      "when_to_seek_expert": "Consult an agronomist if stems collapse."
+    }
+    ```"""
+    parsed = _parse_gemini_json(sample)
+    assert parsed["possible_diseases"][0]["name"] == "Tomato Early Blight"
+    assert parsed["possible_diseases"][0]["likelihood"] == "High"
+    assert len(parsed["plant_care_guidance"]) == 2
+
+    fake_secret = "FAKE_TEST_SECRET_12345"
+    assert fake_secret not in _sanitize_error_message(f"Header failed with {fake_secret}", fake_secret)
+
+
+def test_gemini_handles_auth_error_gracefully_without_leaking_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from backend.config import Settings
+    from backend.nlp_service import NLPSymptomAnalyzer
+
+    fake_key = "FAKE_KEY_NEVER_LEAK"
+    fake_settings = Settings(gemini_api_key=fake_key, gemini_model="gemini-3.5-flash-lite")
+    analyzer = NLPSymptomAnalyzer(fake_settings, disease_db)
+
+    def fake_post(self, url, headers=None, json=None):
+        assert headers["x-goog-api-key"] == fake_key
+        assert fake_key not in url  # Never pass API key in query string
+        return httpx.Response(status_code=403, json={"error": {"message": "Forbidden"}})
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    result = analyzer.analyze("brown spots with bullseye rings on tomato leaves", crop="Tomato")
+    assert result["external_ai_used"] is False
+    assert result["gemini_analysis"] is None
+    assert result["external_ai_error"] is not None
+    assert fake_key not in result["external_ai_error"]
+    assert result["matches"][0]["disease"]["label"] == "Tomato with Early Blight"
+
+
+def test_gemini_live_integration_when_key_set() -> None:
+    """Runs against the real Google Gemini API when GEMINI_API_KEY is exported."""
+    import os
+    from backend.config import Settings
+    from backend.nlp_service import NLPSymptomAnalyzer
+
+    if not os.getenv("GEMINI_API_KEY"):
+        pytest.skip("GEMINI_API_KEY not set in environment")
+
+    live_settings = Settings(
+        gemini_api_key=os.environ["GEMINI_API_KEY"],
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    )
+    analyzer = NLPSymptomAnalyzer(live_settings, disease_db)
+    result = analyzer.analyze(
+        "My tomato plant lower leaves have dark brown spots with concentric bullseye rings and yellow halos around them.",
+        crop="Tomato",
+    )
+    assert result["external_ai_error"] is None, f"Gemini error: {result['external_ai_error']}"
+    assert result["external_ai_used"] is True
+    assert result["gemini_analysis"] is not None
+    assert result["gemini_analysis"]["symptom_summary"]
+    assert len(result["gemini_analysis"]["possible_diseases"]) >= 1
+    assert len(result["gemini_analysis"]["plant_care_guidance"]) >= 1
+    assert "Google Gemini" in (result["external_ai_provider"] or "")
+

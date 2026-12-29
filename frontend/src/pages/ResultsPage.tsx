@@ -217,13 +217,95 @@ export function ResultsPage({
               </div>
             </div>
 
-            {current.data.external_ai_summary && (
-              <div className="alert alert-success">
+            {current.data.external_ai_error && (
+              <div className="alert alert-warn" role="alert">
+                <AlertTriangle size={18} />
                 <div>
-                  <strong>External AI Explanation ({current.data.external_ai_provider}):</strong>{' '}
-                  {current.data.external_ai_summary}
+                  <strong>Gemini AI unavailable:</strong> {current.data.external_ai_error}
                 </div>
               </div>
+            )}
+
+            {current.data.gemini_analysis ? (
+              <section
+                className="card card-tight stack-sm"
+                style={{ background: '#f8fafc', borderColor: '#bfdbfe' }}
+              >
+                <div className="meta-row">
+                  <h3 style={{ color: '#1e3a8a' }}>
+                    {current.data.external_ai_provider ?? 'Google Gemini'} Analysis
+                  </h3>
+                  <span className="badge badge-nlp">External AI API</span>
+                </div>
+                <p className="subtitle" style={{ fontSize: '0.92rem' }}>
+                  {current.data.gemini_analysis.symptom_summary}
+                </p>
+
+                {current.data.gemini_analysis.possible_diseases.length > 0 && (
+                  <div className="stack-sm">
+                    <h4>Possible Conditions Suggested by Gemini</h4>
+                    {current.data.gemini_analysis.possible_diseases.map((d) => (
+                      <div
+                        key={d.name}
+                        className="card card-tight"
+                        style={{ padding: 12, background: '#fff' }}
+                      >
+                        <div className="meta-row">
+                          <strong>{d.name}</strong>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="badge badge-nlp">{d.likelihood} likelihood</span>
+                            {d.in_plantvillage_library && (
+                              <span className="badge badge-ml">In PlantVillage</span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="subtitle" style={{ fontSize: '0.86rem', marginTop: 4 }}>
+                          {d.reasoning}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {current.data.gemini_analysis.plant_care_guidance.length > 0 && (
+                  <div>
+                    <h4 style={{ marginBottom: 6 }}>Plant Care Guidance</h4>
+                    <ul className="clean-list">
+                      {current.data.gemini_analysis.plant_care_guidance.map((tip) => (
+                        <li key={tip}>{tip}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {current.data.gemini_analysis.questions_to_narrow_down.length > 0 && (
+                  <div>
+                    <h4 style={{ marginBottom: 6 }}>Questions to Check Next</h4>
+                    <ul className="clean-list">
+                      {current.data.gemini_analysis.questions_to_narrow_down.map((q) => (
+                        <li key={q}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="alert alert-warn">
+                  <AlertTriangle size={16} />
+                  <div style={{ fontSize: '0.86rem' }}>
+                    <strong>When to seek expert help:</strong>{' '}
+                    {current.data.gemini_analysis.when_to_seek_expert}
+                  </div>
+                </div>
+              </section>
+            ) : (
+              current.data.external_ai_summary && (
+                <div className="alert alert-success">
+                  <div>
+                    <strong>External AI Explanation ({current.data.external_ai_provider}):</strong>{' '}
+                    {current.data.external_ai_summary}
+                  </div>
+                </div>
+              )
             )}
 
             {current.data.no_strong_match_warning && (
@@ -236,7 +318,7 @@ export function ResultsPage({
             <hr className="divider" />
 
             <div className="stack-sm">
-              <h3>Possible Matching Conditions</h3>
+              <h3>Local PlantVillage Database Matches (TF-IDF)</h3>
               {current.data.matches.map((m) => (
                 <article key={m.disease.id} className="card card-tight stack-sm">
                   <div className="bar-meta">

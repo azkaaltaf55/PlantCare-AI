@@ -73,6 +73,21 @@ class SymptomMatchItem(BaseModel):
     disease: DiseaseRecord
 
 
+class GeminiDiseaseSuggestion(BaseModel):
+    name: str
+    likelihood: Literal["High", "Moderate", "Low"] | str
+    reasoning: str
+    in_plantvillage_library: bool = False
+
+
+class GeminiSymptomAnalysis(BaseModel):
+    symptom_summary: str
+    possible_diseases: list[GeminiDiseaseSuggestion]
+    plant_care_guidance: list[str]
+    questions_to_narrow_down: list[str]
+    when_to_seek_expert: str
+
+
 class SymptomAnalysisResponse(BaseModel):
     analysis_type: Literal["nlp_symptom_match"] = "nlp_symptom_match"
     notice: str
@@ -80,6 +95,8 @@ class SymptomAnalysisResponse(BaseModel):
     external_ai_used: bool
     external_ai_provider: str | None = None
     external_ai_summary: str | None = None
+    external_ai_error: str | None = None
+    gemini_analysis: GeminiSymptomAnalysis | None = None
     query: str
     detected_crop: str | None = None
     extracted_keywords: list[str]

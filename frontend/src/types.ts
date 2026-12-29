@@ -60,6 +60,21 @@ export interface SymptomMatchItem {
   disease: DiseaseRecord;
 }
 
+export interface GeminiDiseaseSuggestion {
+  name: string;
+  likelihood: 'High' | 'Moderate' | 'Low' | string;
+  reasoning: string;
+  in_plantvillage_library: boolean;
+}
+
+export interface GeminiSymptomAnalysis {
+  symptom_summary: string;
+  possible_diseases: GeminiDiseaseSuggestion[];
+  plant_care_guidance: string[];
+  questions_to_narrow_down: string[];
+  when_to_seek_expert: string;
+}
+
 export interface SymptomAnalysisResponse {
   analysis_type: 'nlp_symptom_match';
   notice: string;
@@ -67,6 +82,8 @@ export interface SymptomAnalysisResponse {
   external_ai_used: boolean;
   external_ai_provider: string | null;
   external_ai_summary: string | null;
+  external_ai_error: string | null;
+  gemini_analysis: GeminiSymptomAnalysis | null;
   query: string;
   detected_crop: string | null;
   extracted_keywords: string[];
@@ -91,6 +108,8 @@ export interface HealthResponse {
   nlp_engine: {
     method: string;
     corpus_documents: number;
+    gemini_configured?: boolean;
+    gemini_model?: string | null;
     external_ai_configured: boolean;
     external_ai_model: string | null;
   };

@@ -1,21 +1,37 @@
 """
-PlantCare AI — Real NLP Symptom Analysis Engine
-================================================
-Uses **scikit-learn TF-IDF Vectorization (unigrams + bigrams) and Cosine
-Similarity** over the curated PlantVillage disease symptom corpus.
+PlantCare AI — Hybrid NLP Symptom Analysis Engine
+==================================================
+Combines two transparent, real NLP methods:
 
-Honesty & Transparency:
-- This does NOT pretend to be a custom-trained deep learning NLP model.
-- It performs real statistical NLP (text normalization, synonym expansion,
-  sublinear TF-IDF weighting, cosine similarity ranking, and matched-term
-  extraction) completely locally with zero external API keys required.
-- Optionally, if `PLANTCARE_LLM_API_KEY` is configured in `.env`, it calls an
-  OpenAI-compatible API to generate a concise natural-language explanation and
-  clearly reports `external_ai_used: true` and the provider/model name.
+1. **Local TF-IDF + Cosine Similarity (`scikit-learn`)**:
+   Always runs locally against the 38-class PlantVillage symptom database
+   (no API key required, fast, deterministic, explainable).
+
+2. **Google Gemini API (via backend env var `GEMINI_API_KEY`)**:
+   When `GEMINI_API_KEY` is configured on the backend, sends the user's natural
+   language symptom description + optional crop + top local candidates to the
+   official Gemini `generateContent` REST endpoint using the `x-goog-api-key`
+   HTTP header (never in the URL, never sent to the frontend) and requests
+   strict structured JSON with:
+     - plain-English symptom summary
+     - ranked possible diseases with likelihood and reasoning
+     - basic safe plant care guidance
+     - follow-up questions to narrow down the cause
+     - guidance on when to consult an agricultural specialist
+
+Honesty & Safety:
+- Does NOT claim a custom-trained neural NLP model.
+- Explicitly sets `external_ai_used: true` and `external_ai_provider` whenever
+  Google Gemini responds.
+- Always keeps text-based symptom analysis strictly separate from MobileNetV2
+  ML image classification.
+- Fails gracefully to local TF-IDF matches with a safe error message if Gemini
+  is unreachable, rate-limited, or has an invalid API key. Never leaks keys.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -27,7 +43,46 @@ from sklearn.metrics.pairwise import cosine_similarity
 from backend.config import Settings
 from backend.disease_db import DiseaseDatabase
 
-# Lightweight domain synonym expansion so everyday farmer descriptions match
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+# Structured JSON schema requested from Gemini so responses are predictable
+GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "symptom_summary": {"type": "STRING"},
+        "possible_diseases": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "likelihood": {"type": "STRING", "enum": ["High", "Moderate", "Low"]},
+                    "reasoning": {"type": "STRING"},
+                    "in_plantvillage_library": {"type": "BOOLEAN"},
+                },
+                "required": ["name", "likelihood", "reasoning", "in_plantvillage_library"],
+            },
+        },
+        "plant_care_guidance": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+        },
+        "questions_to_narrow_down": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+        },
+        "when_to_seek_expert": {"type": "STRING"},
+    },
+    "required": [
+        "symptom_summary",
+        "possible_diseases",
+        "plant_care_guidance",
+        "questions_to_narrow_down",
+        "when_to_seek_expert",
+    ],
+}
+
+# Lightweight domain synonym expansion so everyday descriptions match
 # agricultural terminology cleanly (e.g., "yellowing" -> "yellow chlorosis").
 DOMAIN_SYNONYMS: dict[str, str] = {
     "yellowing": "yellow chlorosis",
@@ -133,26 +188,81 @@ def _detect_crop(text: str, explicit_crop: str | None) -> str | None:
         return explicit_crop.strip()
 
     low = text.lower()
-    # Check multi-word aliases first (e.g. "bell pepper")
     for alias in sorted(CROP_ALIASES.keys(), key=len, reverse=True):
         if re.search(rf"\b{re.escape(alias)}\b", low):
             return CROP_ALIASES[alias]
     return None
 
 
+def _sanitize_error_message(message: str, secret: str) -> str:
+    """Ensure the Gemini API key can never accidentally appear in error strings."""
+    cleaned = message
+    if secret and secret in cleaned:
+        cleaned = cleaned.replace(secret, "[REDACTED]")
+    return cleaned
+
+
+def _parse_gemini_json(raw_text: str) -> dict[str, Any]:
+    """Parse structured JSON returned by Gemini (strips optional code fences)."""
+    text = raw_text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    data = json.loads(text)
+
+    if not isinstance(data, dict):
+        raise ValueError("Gemini response JSON is not an object.")
+
+    summary = str(data.get("symptom_summary", "")).strip()
+    if not summary:
+        raise ValueError("Gemini response missing symptom_summary.")
+
+    raw_diseases = data.get("possible_diseases") or []
+    diseases: list[dict[str, Any]] = []
+    for item in raw_diseases[:5]:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        likelihood = str(item.get("likelihood", "Moderate")).strip().title()
+        if likelihood not in {"High", "Moderate", "Low"}:
+            likelihood = "Moderate"
+        diseases.append(
+            {
+                "name": str(item["name"]).strip(),
+                "likelihood": likelihood,
+                "reasoning": str(item.get("reasoning", "")).strip(),
+                "in_plantvillage_library": bool(item.get("in_plantvillage_library", False)),
+            }
+        )
+
+    care = [str(x).strip() for x in (data.get("plant_care_guidance") or []) if str(x).strip()][:6]
+    questions = [
+        str(x).strip() for x in (data.get("questions_to_narrow_down") or []) if str(x).strip()
+    ][:4]
+    expert_note = str(
+        data.get("when_to_seek_expert")
+        or "Consult a local agricultural extension officer if symptoms spread quickly or affect stems/fruit."
+    ).strip()
+
+    return {
+        "symptom_summary": summary,
+        "possible_diseases": diseases,
+        "plant_care_guidance": care,
+        "questions_to_narrow_down": questions,
+        "when_to_seek_expert": expert_note,
+    }
+
+
 class NLPSymptomAnalyzer:
-    """TF-IDF + Cosine Similarity symptom matcher with optional external LLM note."""
+    """TF-IDF + Cosine Similarity matcher enhanced with Google Gemini API."""
 
     def __init__(self, settings: Settings, disease_db: DiseaseDatabase) -> None:
         self.settings = settings
         self.disease_db = disease_db
         self.records: list[dict[str, Any]] = disease_db.all()
 
-        # Build weighted symptom corpus for every disease entry
         self.documents: list[str] = []
         self.doc_tokens: list[set[str]] = []
         for rec in self.records:
-            # Repeat symptom phrases and keywords slightly so visual symptoms dominate
             raw_doc = " ".join(
                 [
                     rec["display_name"],
@@ -192,25 +302,25 @@ class NLPSymptomAnalyzer:
         query_vec = self.vectorizer.transform([expanded_query])
         raw_scores = cosine_similarity(query_vec, self.tfidf_matrix).flatten()
 
-        # Meaningful query keywords for transparent UI display
         raw_tokens = [
             t for t in _tokenize(cleaned_query) if len(t) > 2 and t not in STOPWORDS_EXTRA
         ]
         extracted_keywords = list(dict.fromkeys(raw_tokens))[:12]
 
-        # Score adjustment:
-        # 1) Mild boost when crop matches (never forces a wrong match if score is zero).
-        # 2) Slight penalty to "Healthy" entries unless user explicitly mentions healthy/normal.
-        user_mentions_healthy = any(w in cleaned_query.lower() for w in ["healthy", "normal", "no spots", "fine", "clean"])
+        user_mentions_healthy = any(
+            w in cleaned_query.lower() for w in ["healthy", "normal", "no spots", "fine", "clean"]
+        )
 
         scored_indices: list[tuple[int, float, bool]] = []
         for idx, rec in enumerate(self.records):
             base = float(raw_scores[idx])
             crop_match = False
             if detected_crop:
-                if detected_crop.lower() in rec["crop"].lower() or rec["crop"].lower() in detected_crop.lower():
+                if (
+                    detected_crop.lower() in rec["crop"].lower()
+                    or rec["crop"].lower() in detected_crop.lower()
+                ):
                     crop_match = True
-                    # Give a clear crop alignment boost when user specifies the plant
                     base = base * 1.45 + (0.04 if crop and crop.lower() != "all" else 0.02)
             if rec["is_healthy"] and not user_mentions_healthy:
                 base *= 0.45
@@ -254,35 +364,45 @@ class NLPSymptomAnalyzer:
         warning = None
         if best_score < 0.14:
             warning = (
-                "Low text similarity. Try describing more visible details such as crop name, "
+                "Low local text similarity. Try describing more visible details such as crop name, "
                 "spot color (brown, yellow, purple, gray), shape (rings, angular, powdery), "
                 "location (lower leaves, undersides), or pests (webs, whiteflies)."
             )
 
-        # Optional external AI explanation (ONLY if PLANTCARE_LLM_API_KEY is set)
-        external_summary = None
+        # Call Google Gemini API ONLY when GEMINI_API_KEY is configured on the backend
+        gemini_analysis = None
         external_used = False
         external_provider = None
-        if self.settings.llm_enabled and matches:
-            external_summary = self._optional_llm_summary(cleaned_query, detected_crop, matches[:3])
-            if external_summary:
+        external_summary = None
+        external_error = None
+
+        if self.settings.gemini_enabled:
+            gemini_analysis, external_error = self._call_gemini_api(
+                cleaned_query, detected_crop, matches[:4]
+            )
+            if gemini_analysis is not None:
                 external_used = True
-                external_provider = f"{self.settings.llm_model} ({self.settings.llm_base_url})"
+                external_provider = f"Google Gemini ({self.settings.gemini_model})"
+                external_summary = gemini_analysis["symptom_summary"]
 
         method = "Local NLP (TF-IDF unigram/bigram + Cosine Similarity + synonym expansion)"
         if external_used:
-            method += " + Optional External AI Explanation"
+            method += f" + Google Gemini API ({self.settings.gemini_model})"
+
+        notice = (
+            "These are TEXT-BASED POSSIBLE MATCHES generated using NLP symptom analysis "
+            "(not an ML image diagnosis). Upload a clear leaf photo for MobileNetV2 visual screening."
+        )
 
         return {
             "analysis_type": "nlp_symptom_match",
-            "notice": (
-                "These are TEXT-BASED POSSIBLE MATCHES ranked by NLP similarity against the "
-                "38-class PlantVillage symptom database. They are NOT an ML image diagnosis."
-            ),
+            "notice": notice,
             "method": method,
             "external_ai_used": external_used,
             "external_ai_provider": external_provider,
             "external_ai_summary": external_summary,
+            "external_ai_error": external_error,
+            "gemini_analysis": gemini_analysis,
             "query": cleaned_query,
             "detected_crop": detected_crop,
             "extracted_keywords": extracted_keywords,
@@ -312,46 +432,97 @@ class NLPSymptomAnalyzer:
         elif score >= 0.18:
             parts.append("Moderate textual alignment — compare carefully with actual leaf photos.")
         else:
-            parts.append("Weak textual alignment — consider uploading a clear leaf photo for ML screening.")
+            parts.append(
+                "Weak textual alignment — consider uploading a clear leaf photo for ML screening."
+            )
 
         return " ".join(parts)
 
-    def _optional_llm_summary(
+    def _call_gemini_api(
         self,
         query: str,
         crop: str | None,
         top_matches: list[dict[str, Any]],
-    ) -> str | None:
-        """Optionally enrich top local matches using an OpenAI-compatible API."""
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """
+        Call the official Google Gemini REST API using `x-goog-api-key` header.
+        Returns `(parsed_result, error_message)`. Never raises or leaks secrets.
+        """
+        api_key = self.settings.gemini_api_key.strip()
+        model = self.settings.gemini_model.strip() or "gemini-3.5-flash-lite"
+        url = f"{GEMINI_API_BASE}/{model}:generateContent"
+
         candidates = "\n".join(
-            f"- {m['disease']['display_name']} ({m['similarity_percent']}% similarity): {m['disease']['summary']}"
+            f"- {m['disease']['display_name']} ({m['similarity_percent']}% local similarity, "
+            f"category: {m['disease']['category']}): {m['disease']['summary']}"
             for m in top_matches
         )
+
         prompt = (
-            "You are a concise agricultural assistant. A student described plant symptoms.\n"
-            f"Crop: {crop or 'Not specified'}\n"
-            f"Description: {query}\n"
-            f"Top local database candidates:\n{candidates}\n\n"
-            "Write a clear 3-4 sentence beginner-friendly explanation comparing these possible "
-            "matches and suggesting safe next checks. Do NOT invent certainty or claim an image was analyzed."
+            "You are PlantCare AI, a beginner-friendly agricultural assistant.\n"
+            "Analyze the user's natural-language plant symptom description and respond strictly "
+            "using the requested JSON schema.\n\n"
+            "Rules:\n"
+            "- Never claim an image was analyzed or give a definitive lab diagnosis.\n"
+            "- Suggest 2 to 4 possible conditions (also consider abiotic stress like overwatering "
+            "or nutrient deficiency if the symptoms fit better than a PlantVillage disease).\n"
+            "- Set in_plantvillage_library=true ONLY if the condition clearly matches one of the "
+            "PlantVillage candidates listed below.\n"
+            "- Keep plant_care_guidance practical, safe, and beginner-friendly (3 to 5 concise bullets).\n"
+            "- Avoid recommending dangerous banned pesticides; prefer safe cultural/organic steps "
+            "and consulting local agricultural extension services for chemical treatments.\n\n"
+            f"Reported crop: {crop or 'Not specified'}\n"
+            f"User symptom description: {query}\n\n"
+            f"Top local PlantVillage database candidates (from TF-IDF similarity):\n{candidates}"
         )
-        try:
-            url = self.settings.llm_base_url.rstrip("/") + "/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {self.settings.llm_api_key}",
-                "Content-Type": "application/json",
-            }
-            payload = {
-                "model": self.settings.llm_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 220,
+
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
                 "temperature": 0.3,
-            }
-            with httpx.Client(timeout=12.0) as client:
+                "maxOutputTokens": 900,
+                "responseMimeType": "application/json",
+                "responseSchema": GEMINI_RESPONSE_SCHEMA,
+            },
+        }
+        headers = {
+            "x-goog-api-key": api_key,
+            "Content-Type": "application/json",
+        }
+
+        try:
+            with httpx.Client(timeout=self.settings.gemini_timeout_seconds) as client:
                 resp = client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                return data["choices"][0]["message"]["content"].strip()
-        except Exception:
-            # Fail gracefully back to local TF-IDF output without leaking keys or crashing
-            return None
+
+            if resp.status_code == 400:
+                return None, "Gemini API rejected the request (400). Check GEMINI_MODEL or input format."
+            if resp.status_code in (401, 403):
+                return None, "Gemini API authentication failed. Verify your GEMINI_API_KEY in backend environment variables."
+            if resp.status_code == 404:
+                return None, f"Gemini model '{model}' was not found or is unavailable for this key (404). Update GEMINI_MODEL in backend environment variables (e.g., gemini-3.5-flash-lite)."
+            if resp.status_code == 429:
+                return None, "Gemini API rate limit or quota reached (429). Showing local TF-IDF matches instead."
+            if resp.status_code >= 500:
+                return None, f"Gemini API is temporarily unavailable ({resp.status_code}). Showing local TF-IDF matches instead."
+            resp.raise_for_status()
+
+            body = resp.json()
+            candidates_json = body.get("candidates") or []
+            if not candidates_json:
+                return None, "Gemini API returned no analysis candidates (possibly blocked by safety filters). Showing local TF-IDF matches instead."
+
+            parts = candidates_json[0].get("content", {}).get("parts") or []
+            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+            if not raw_text:
+                return None, "Gemini API returned an empty response. Showing local TF-IDF matches instead."
+
+            return _parse_gemini_json(raw_text), None
+
+        except httpx.TimeoutException:
+            return None, "Gemini API request timed out. Showing local TF-IDF matches instead."
+        except (ValueError, KeyError, json.JSONDecodeError) as exc:
+            safe = _sanitize_error_message(str(exc), api_key)
+            return None, f"Could not parse Gemini response ({safe}). Showing local TF-IDF matches instead."
+        except httpx.HTTPError as exc:
+            safe = _sanitize_error_message(f"{type(exc).__name__}", api_key)
+            return None, f"Network error contacting Gemini API ({safe}). Showing local TF-IDF matches instead."

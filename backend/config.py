@@ -56,10 +56,10 @@ class Settings:
     )
     max_image_size_mb: int = int(os.getenv("PLANTCARE_MAX_IMAGE_SIZE_MB", "10"))
 
-    # Optional external LLM enrichment for NLP Symptom Analysis (off if key missing)
-    llm_api_key: str = os.getenv("PLANTCARE_LLM_API_KEY", "")
-    llm_base_url: str = os.getenv("PLANTCARE_LLM_BASE_URL", "https://api.openai.com/v1")
-    llm_model: str = os.getenv("PLANTCARE_LLM_MODEL", "gpt-4o-mini")
+    # Google Gemini API for NLP Symptom Analysis (read from backend env ONLY)
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_timeout_seconds: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "25"))
 
     # CORS
     allowed_origins_raw: str = os.getenv(
@@ -77,8 +77,8 @@ class Settings:
         return self.max_image_size_mb * 1024 * 1024
 
     @property
-    def llm_enabled(self) -> bool:
-        return bool(self.llm_api_key.strip())
+    def gemini_enabled(self) -> bool:
+        return bool(self.gemini_api_key.strip())
 
 
 settings = Settings()

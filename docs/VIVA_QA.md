@@ -70,7 +70,10 @@ It uses **local statistical NLP** built with `scikit-learn`:
 4. Optional crop-alignment boosting and **matched-term extraction** explain *why* each disease was suggested.
 
 **Q14. Did you train a deep learning NLP model or use an external AI API?**  
-Neither by default — our default NLP engine is a **lightweight, offline, transparent TF-IDF + Cosine Similarity** retriever running locally on our FastAPI server with **zero API keys required**. We also built an *optional* OpenAI-compatible API hook (`PLANTCARE_LLM_API_KEY`) that adds a natural-language summary only when configured, and the UI explicitly discloses when an external AI API is used.
+We did NOT train a custom neural NLP model. Instead, we use a **transparent hybrid approach**:
+1. Our local, offline **TF-IDF + Cosine Similarity** engine always runs first on the FastAPI server against our 38-class database.
+2. When `GEMINI_API_KEY` is configured as a backend environment variable, FastAPI calls the **Google Gemini API** (`gemini-3.5-flash-lite`) via the `x-goog-api-key` HTTP header (never in the frontend or URL) to return structured JSON with a symptom summary, possible diseases, care guidance, and follow-up questions.
+The UI explicitly labels Gemini output as an external AI API response and gracefully falls back to local TF-IDF if the key is missing or the API fails.
 
 **Q15. What is TF-IDF in simple terms?**  
 **Term Frequency–Inverse Document Frequency** gives higher importance to distinctive words that appear frequently in *one* disease description (like "webbing" for Spider Mites or "bullseye" for Early Blight) and lower importance to generic words that appear everywhere (like "spots" or "leaves").

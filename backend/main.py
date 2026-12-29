@@ -88,10 +88,16 @@ def health_check() -> dict:
         "version": settings.app_version,
         "ml_model": ml_status,
         "nlp_engine": {
-            "method": "TF-IDF (unigram/bigram) + Cosine Similarity",
+            "method": (
+                f"Local TF-IDF + Google Gemini ({settings.gemini_model})"
+                if settings.gemini_enabled
+                else "TF-IDF (unigram/bigram) + Cosine Similarity"
+            ),
             "corpus_documents": len(disease_db.all()),
-            "external_ai_configured": settings.llm_enabled,
-            "external_ai_model": settings.llm_model if settings.llm_enabled else None,
+            "gemini_configured": settings.gemini_enabled,
+            "gemini_model": settings.gemini_model if settings.gemini_enabled else None,
+            "external_ai_configured": settings.gemini_enabled,
+            "external_ai_model": settings.gemini_model if settings.gemini_enabled else None,
         },
         "database": disease_db.stats(),
     }
