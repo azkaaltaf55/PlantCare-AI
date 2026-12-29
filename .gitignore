@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# ML Artifacts & Datasets (too large for GitHub)
+ml/checkpoints/
+ml/runs/
+ml/dataset/
+data/raw/
+data/processed/
+data/plantvillage/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.h5
+*.zip
+*.tar.gz
+
+# Hugging Face / Torch caches
+.cache/
+huggingface_cache/
+
+# Frontend (Node / Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test / temp files
+tmp/
+*.tmp
+*.log
